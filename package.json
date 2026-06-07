@@ -1,0 +1,52 @@
+{
+  "name": "petask-code-intel-mcp",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "External Codex MCP code intelligence support for the petaskApp workspace",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/15102045545/petask-code-intel-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/15102045545/petask-code-intel-mcp/issues"
+  },
+  "homepage": "https://github.com/15102045545/petask-code-intel-mcp#readme",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=20.11",
+    "pnpm": ">=10"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "cli": "tsx src/cli.ts",
+    "mcp": "tsx src/mcp.ts",
+    "mcp:proxy": "tsx src/mcp-proxy.ts",
+    "mcp:http": "tsx src/mcp-http.ts",
+    "mcp:proxy:smoke": "tsx src/mcp-smoke.ts --server-script src/mcp-proxy.ts --client-name petask-code-intel-proxy-smoke",
+    "mcp:http:smoke": "tsx src/mcp-http-smoke.ts",
+    "mcp:smoke": "tsx src/mcp-smoke.ts",
+    "scip": "pnpm scip:generate",
+    "scip:generate": "tsx src/cli.ts scip",
+    "scip:facts": "tsx src/cli.ts scip-facts",
+    "scip:check": "pnpm scip:verify",
+    "scip:verify": "tsx src/cli.ts scip-check",
+    "service:install": "node scripts/runtime.mjs install",
+    "service:start": "node scripts/runtime.mjs start",
+    "service:stop": "node scripts/runtime.mjs stop",
+    "service:restart": "node scripts/runtime.mjs restart",
+    "health": "node scripts/runtime.mjs health",
+    "doctor": "node scripts/runtime.mjs doctor"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@sourcegraph/scip-typescript": "0.4.0",
+    "typescript": "^5.9.3",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsx": "^4.21.0"
+  }
+}
