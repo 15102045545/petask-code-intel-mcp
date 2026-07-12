@@ -48,6 +48,15 @@ export const PROJECT_CONFIGS: readonly ProjectConfig[] = [
   },
 ];
 
+interface PackageJson {
+  main?: unknown;
+  types?: unknown;
+  typings?: unknown;
+  dependencies?: unknown;
+  devDependencies?: unknown;
+  optionalDependencies?: unknown;
+}
+
 export function displayAnalysisTsconfigPath(config: ProjectConfig, repoRoot = TARGET_REPO_ROOT) {
   const absolutePath = resolveAnalysisTsconfigPath(config, repoRoot);
   return toToolRelativeOrAbsolute(absolutePath);
@@ -103,6 +112,7 @@ function generatedAnalysisTsconfig(project: ProjectName, repoRoot: string) {
         exclude: ['node_modules', 'dist'],
       });
     case 'mobile':
+      const mobileNativePackages = findMobileNativePackages(targetRoot);
       return json({
         extends: path.join(targetRoot, 'apps/mobile/tsconfig.json'),
         compilerOptions: {
@@ -112,7 +122,7 @@ function generatedAnalysisTsconfig(project: ProjectName, repoRoot: string) {
             '@chongwen/shared-types': ['../../packages/shared-types/src/index.ts'],
             '@chongwen/shared-types/*': ['../../packages/shared-types/src/*'],
             '@/*': ['src/*'],
-            'petask-widget-cache': ['native/petask-widget-cache/src/index.ts'],
+            ...Object.fromEntries(mobileNativePackages.map((entry) => [entry.packageName, [entry.entryPath]])),
           },
           types: ['vitest/globals'],
         },
@@ -121,8 +131,10 @@ function generatedAnalysisTsconfig(project: ProjectName, repoRoot: string) {
           path.join(targetRoot, 'apps/mobile/app/**/*.tsx'),
           path.join(targetRoot, 'apps/mobile/src/**/*.ts'),
           path.join(targetRoot, 'apps/mobile/src/**/*.tsx'),
-          path.join(targetRoot, 'apps/mobile/native/petask-widget-cache/src/**/*.ts'),
-          path.join(targetRoot, 'apps/mobile/native/petask-widget-cache/src/**/*.tsx'),
+          ...mobileNativePackages.flatMap((entry) => [
+            path.join(targetRoot, 'apps/mobile', entry.sourceDir, '**/*.ts'),
+            path.join(targetRoot, 'apps/mobile', entry.sourceDir, '**/*.tsx'),
+          ]),
           path.join(targetRoot, 'apps/mobile/*.js'),
           path.join(targetRoot, 'apps/mobile/plugins/**/*.js'),
           path.join(targetRoot, 'apps/mobile/scripts/**/*.js'),
@@ -160,6 +172,70 @@ function generatedAnalysisTsconfig(project: ProjectName, repoRoot: string) {
 
 function json(value: unknown) {
   return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function findMobileNativePackages(targetRoot: string) {
+  const mobileRoot = path.join(targetRoot, 'apps/mobile');
+  const mobilePackageJson = readPackageJson(path.join(mobileRoot, 'package.json'));
+  const packageNamesByDir = new Map<string, string>();
+
+  for (const dependencies of [mobilePackageJson.dependencies, mobilePackageJson.devDependencies, mobilePackageJson.optionalDependencies]) {
+    if (!isStringRecord(dependencies)) continue;
+    for (const [packageName, specifier] of Object.entries(dependencies)) {
+      if (typeof specifier !== 'string') continue;
+      const match = /^file:native\/([^/]+)$/.exec(specifier.split(path.sep).join('/'));
+      if (match) packageNamesByDir.set(match[1], packageName);
+    }
+  }
+
+  return [...packageNamesByDir.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([packageDir, packageName]) => {
+      const packageJson = readPackageJson(path.join(mobileRoot, 'native', packageDir, 'package.json'));
+      const entryPath = normalizePackageRelativePath(packageJson.types ?? packageJson.typings ?? packageJson.main ?? 'src/index.ts', packageDir);
+      const sourceDir = normalizePackageSourceDir(path.dirname(entryPath), packageDir);
+      return {
+        packageName,
+        entryPath: toPosixPath(path.join('native', packageDir, entryPath)),
+        sourceDir: toPosixPath(path.join('native', packageDir, sourceDir)),
+      };
+    });
+}
+
+function readPackageJson(filePath: string): PackageJson {
+  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Expected package.json object at ${filePath}`);
+  }
+  return parsed;
+}
+
+function isStringRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function normalizePackageRelativePath(value: unknown, packageDir: string) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`Native package ${packageDir} must declare a string main, types, or typings entry`);
+  }
+
+  const normalized = path.posix.normalize(value.replace(/\\/g, '/').replace(/^\.\//, ''));
+  if (normalized === '.' || normalized === '..' || normalized.startsWith('../') || path.posix.isAbsolute(normalized)) {
+    throw new Error(`Native package ${packageDir} entry must stay inside its package: ${value}`);
+  }
+  return normalized;
+}
+
+function normalizePackageSourceDir(value: string, packageDir: string) {
+  const normalized = path.posix.normalize(value.replace(/\\/g, '/').replace(/^\.\//, ''));
+  if (normalized === '..' || normalized.startsWith('../') || path.posix.isAbsolute(normalized)) {
+    throw new Error(`Native package ${packageDir} source directory must stay inside its package: ${value}`);
+  }
+  return normalized;
+}
+
+function toPosixPath(value: string) {
+  return value.split(path.sep).join('/');
 }
 
 function toToolRelativeOrAbsolute(inputPath: string) {

@@ -794,7 +794,7 @@ export class ScipQueryIndex {
     }
     return files
       .map((file) => this.toRepoRelative(file))
-      .filter((file) => !isScipCoverageExcludedFile(file))
+      .filter((file) => !isScipCoverageExcludedFile(file, this.repoRoot))
       .sort((left, right) => left.localeCompare(right));
   }
 
@@ -819,7 +819,7 @@ export class ScipQueryIndex {
 
   private isCoverageFile(file: string) {
     if (!(SCIP_COVERAGE_FILE_EXTENSIONS as readonly string[]).includes(path.extname(file))) return false;
-    if (isScipCoverageExcludedFile(file)) return false;
+    if (isScipCoverageExcludedFile(file, this.repoRoot)) return false;
     const segments = file.split('/');
     if (segments.some((segment) => (SCIP_COVERAGE_SKIP_DIRS as readonly string[]).includes(segment))) return false;
     return SCIP_COVERAGE_ROOTS.some((coverageRoot) => file === coverageRoot || file.startsWith(`${coverageRoot}/`));

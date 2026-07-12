@@ -187,6 +187,14 @@ function assertWorkspaceFacts(value: unknown, label: string) {
   assertEmptyArray(manifestDiff.changedPackageFilter, `${label}.projectManifestDiff.changedPackageFilter`);
   const coverage = asRecord(facts.coverage, `${label}.coverage`);
   if (typeof coverage.coveragePercent !== 'number') throw new Error(`${label}.coverage.coveragePercent missing`);
+  const missingFiles = Number(coverage.missingFiles);
+  const extraIndexedFiles = Number(coverage.extraIndexedFiles);
+  if (!Number.isInteger(missingFiles) || missingFiles !== 0) {
+    throw new Error(`${label}.coverage.missingFiles must be 0, received ${JSON.stringify(coverage.missingFiles)}`);
+  }
+  if (!Number.isInteger(extraIndexedFiles) || extraIndexedFiles !== 0) {
+    throw new Error(`${label}.coverage.extraIndexedFiles must be 0, received ${JSON.stringify(coverage.extraIndexedFiles)}`);
+  }
   assertArray(coverage.missingSample, `${label}.coverage.missingSample`);
   assertArray(coverage.extraIndexedSample, `${label}.coverage.extraIndexedSample`);
   return { facts, currentProjectManifest };

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -32,6 +33,12 @@ export const SCIP_COVERAGE_ROOTS = PROJECT_CONFIGS.map((project) => project.cove
 export const SCIP_COVERAGE_SKIP_DIRS = ['node_modules', 'dist', 'build', '.next', '.expo', '.cache', 'coverage'] as const;
 export const SCIP_COVERAGE_EXCLUDED_FILES = ['apps/mobile/expo-env.d.ts'] as const;
 export const SCIP_COVERAGE_FILE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const;
+const SCIP_COVERAGE_TS_SHADOW_EXTENSIONS_BY_JS_EXTENSION: Record<string, readonly string[]> = {
+  '.js': ['.ts', '.tsx', '.mts', '.cts'],
+  '.jsx': ['.tsx', '.ts'],
+  '.mjs': ['.mts', '.ts', '.tsx'],
+  '.cjs': ['.cts', '.ts', '.tsx'],
+};
 export const DEFAULT_SCIP_INDEX_PATH = path.join(ARTIFACT_ROOT, 'index.scip');
 export const DEFAULT_SCIP_METADATA_PATH = path.join(ARTIFACT_ROOT, 'index.scip.json');
 export const DEFAULT_SCIP_GENERATIONS_DIR = path.join(ARTIFACT_ROOT, 'generations');
@@ -43,9 +50,21 @@ const LOCK_RETRY_MS = 250;
 
 const refreshFlights = new Map<string, Promise<ScipGenerateResult>>();
 
-export function isScipCoverageExcludedFile(repoRelativePath: string) {
+export function isScipCoverageExcludedFile(repoRelativePath: string, repoRoot = TARGET_REPO_ROOT) {
   const normalized = repoRelativePath.split(path.sep).join('/');
-  return (SCIP_COVERAGE_EXCLUDED_FILES as readonly string[]).includes(normalized);
+  return (
+    (SCIP_COVERAGE_EXCLUDED_FILES as readonly string[]).includes(normalized) ||
+    isTypeScriptShadowedRuntimeJsFile(normalized, repoRoot)
+  );
+}
+
+function isTypeScriptShadowedRuntimeJsFile(repoRelativePath: string, repoRoot: string) {
+  const extension = path.extname(repoRelativePath);
+  const shadowExtensions = SCIP_COVERAGE_TS_SHADOW_EXTENSIONS_BY_JS_EXTENSION[extension];
+  if (!shadowExtensions) return false;
+
+  const withoutExtension = repoRelativePath.slice(0, -extension.length);
+  return shadowExtensions.some((shadowExtension) => existsSync(path.resolve(repoRoot, `${withoutExtension}${shadowExtension}`)));
 }
 
 export interface ScipManagerOptions {
@@ -789,7 +808,7 @@ export class ScipIndexManager {
       if (
         entry.isFile() &&
         (SCIP_COVERAGE_FILE_EXTENSIONS as readonly string[]).includes(path.extname(entry.name)) &&
-        !isScipCoverageExcludedFile(this.toRepoRelative(entryPath))
+        !isScipCoverageExcludedFile(this.toRepoRelative(entryPath), this.repoRoot)
       ) {
         files.push({ absolutePath: entryPath });
       }
