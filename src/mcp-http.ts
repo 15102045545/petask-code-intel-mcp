@@ -150,9 +150,19 @@ async function main() {
     await closeSession(sessionId, session);
   }
 
-  app.get('/health', (_req: McpHttpRequest, res: McpHttpResponse) => {
-    res.json({
-      ok: true,
+  app.get('/health', async (_req: McpHttpRequest, res: McpHttpResponse) => {
+    try {
+      const facts = await services.scipQuery.workspaceFacts();
+      const coverage = facts.coverage;
+      const ok =
+        facts.index.exists &&
+        facts.scopeFresh &&
+        !('indexReadError' in facts) &&
+        coverage !== null &&
+        coverage.missingFiles === 0 &&
+        coverage.extraIndexedFiles === 0;
+      res.status(ok ? 200 : 503).json({
+      ok,
       service: 'petask-code-intel',
       transport: 'streamable-http',
       endpoint: '/mcp',
@@ -165,8 +175,25 @@ async function main() {
         enabled: scipRefreshEnabled,
         intervalMs: SCIP_REFRESH_INTERVAL_MS,
       },
+      index: {
+        exists: facts.index.exists,
+        scopeFresh: facts.scopeFresh,
+        coveragePercent: coverage?.coveragePercent ?? null,
+        missingFiles: coverage?.missingFiles ?? null,
+        extraIndexedFiles: coverage?.extraIndexedFiles ?? null,
+        error: 'indexReadError' in facts ? facts.indexReadError : null,
+      },
       time: nowIso(),
-    });
+      });
+    } catch (error) {
+      res.status(503).json({
+        ok: false,
+        service: 'petask-code-intel',
+        transport: 'streamable-http',
+        error: error instanceof Error ? error.message : String(error),
+        time: nowIso(),
+      });
+    }
   });
 
   app.post('/mcp', async (req: McpHttpRequest, res: McpHttpResponse) => {

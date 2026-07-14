@@ -1,8 +1,6 @@
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
-import { PROJECT_NAMES } from './projects.js';
-
 export const CODE_INTEL_MCP_TOOLS = [
   'scip_coverage',
   'scip_definitions',
@@ -66,7 +64,7 @@ export const CODE_INTEL_MCP_TOOL_ANNOTATIONS: Record<CodeIntelMcpToolName, ToolA
   ts_references: readOnlyAnnotation,
 };
 
-export const projectSchema = z.enum(PROJECT_NAMES);
+export const projectSchema = z.string().min(1);
 export const optionalProjectSchema = projectSchema.optional();
 export const scipLimitSchema = z.number().int().positive().optional().describe('Maximum results to return. Defaults to 50.');
 export const positionInputSchema = {
@@ -245,7 +243,7 @@ const scipGeneratorSchema = z.object({
 const scipRefreshTriggerSchema = z.enum(['manual', 'scheduled', 'verify']);
 
 const scipMetadataSchema = z.object({
-  schema: z.literal('petask.scip-index.fact-ledger'),
+  schema: z.literal('petask.scip-index.fact-ledger.v2'),
   generatedAt: z.string(),
   generationId: nullableStringSchema,
   trigger: scipRefreshTriggerSchema.nullable(),
@@ -257,6 +255,8 @@ const scipMetadataSchema = z.object({
   generator: scipGeneratorSchema,
   projectManifest: z.array(scipProjectManifestEntrySchema),
   coverageRoots: stringArraySchema,
+  scopeFingerprint: z.string(),
+  eligibleFiles: stringArraySchema,
 });
 
 const scipWorkspaceIndexSchema = z.object({
@@ -393,6 +393,9 @@ export const MCP_OUTPUT_SCHEMAS = {
     currentProjectManifest: z.array(scipProjectManifestEntrySchema),
     projectManifestDiff: scipProjectManifestDiffSchema,
     coverageRoots: stringArraySchema,
+    currentScopeFingerprint: z.string(),
+    indexedScopeFingerprint: nullableStringSchema,
+    scopeFresh: z.boolean(),
     workspaceFreshness: scipWorkspaceFreshnessSchema.nullable(),
     metadata: scipMetadataSchema.nullable(),
     coverage: z.object(scipCoverageSummarySchema).nullable(),

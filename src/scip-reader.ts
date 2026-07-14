@@ -8,7 +8,6 @@ import {
   DEFAULT_SCIP_METADATA_PATH,
   DEFAULT_SCIP_PUBLISH_LOCK_PATH,
   SCIP_COVERAGE_FILE_EXTENSIONS,
-  SCIP_COVERAGE_ROOTS,
   SCIP_COVERAGE_SKIP_DIRS,
   isScipCoverageExcludedFile,
   type ScipMetadata,
@@ -412,11 +411,14 @@ export class ScipQueryIndex {
   }
 
   private async coverageSummary(loaded: LoadedScipIndex, query: ScipCoverageQuery = {}): Promise<ScipCoverageSummary> {
-    const totalFiles = await this.listCoverageFiles();
+    const metadata = loaded.facts.metadata;
+    if (!metadata) throw this.unusableIndex(loaded.facts, 'SCIP metadata is missing or invalid.');
+    const totalFiles = [...metadata.eligibleFiles];
+    const coverageRoots = [...metadata.coverageRoots];
     const totalFileSet = new Set(totalFiles);
     const indexedCoverageFiles = loaded.documents
       .map((document) => document.file)
-      .filter((file) => this.isCoverageFile(file));
+      .filter((file) => this.isCoverageFile(file, coverageRoots));
     const indexedFiles = totalFiles.filter((file) => loaded.documentsByPath.has(file));
     const missingFiles = totalFiles.filter((file) => !loaded.documentsByPath.has(file));
     const extraIndexedFiles = indexedCoverageFiles.filter((file) => !totalFileSet.has(file));
@@ -428,7 +430,7 @@ export class ScipQueryIndex {
       missingFiles: missingFiles.length,
       extraIndexedFiles: extraIndexedFiles.length,
       coveragePercent: Number(coveragePercent.toFixed(2)),
-      missingByRoot: this.groupMissingFiles(missingFiles),
+      missingByRoot: this.groupMissingFiles(missingFiles, coverageRoots),
       missingSample: missingFiles.slice(0, this.limit(query.limit)),
       extraIndexedSample: extraIndexedFiles.slice(0, this.limit(query.limit)),
     };
@@ -436,7 +438,6 @@ export class ScipQueryIndex {
 
   private async load() {
     if (await this.publishLocked()) {
-      if (this.cache) return this.cache;
       await this.waitForPublishLock();
     }
 
@@ -447,6 +448,9 @@ export class ScipQueryIndex {
 
     if (!facts.index.exists) {
       throw this.unusableIndex(facts, 'SCIP index is missing.');
+    }
+    if (!facts.scopeFresh) {
+      throw this.unusableIndex(facts, 'SCIP index does not match the current workspace and source fingerprint.');
     }
 
     let signature = await this.cacheSignature(indexPath, metadataPath);
@@ -460,7 +464,6 @@ export class ScipQueryIndex {
     }
 
     if (await this.publishLocked()) {
-      if (this.cache) return this.cache;
       await this.waitForPublishLock();
       facts = await this.manager.workspaceIndexFacts();
       signature = await this.cacheSignature(indexPath, metadataPath);
@@ -478,7 +481,6 @@ export class ScipQueryIndex {
       return await this.readIndex(signature, facts, indexPath);
     } catch (error) {
       if (!(await this.publishLocked())) throw error;
-      if (this.cache) return this.cache;
       await this.waitForPublishLock();
       const refreshedFacts = await this.manager.workspaceIndexFacts();
       if (!refreshedFacts.index.exists) {
@@ -786,49 +788,18 @@ export class ScipQueryIndex {
     }
   }
 
-  private async listCoverageFiles() {
-    const files: string[] = [];
-    for (const root of SCIP_COVERAGE_ROOTS) {
-      const rootPath = this.resolveTargetPath(root);
-      await this.walkCoverageFiles(rootPath, files);
-    }
-    return files
-      .map((file) => this.toRepoRelative(file))
-      .filter((file) => !isScipCoverageExcludedFile(file, this.repoRoot))
-      .sort((left, right) => left.localeCompare(right));
-  }
-
-  private async walkCoverageFiles(currentPath: string, files: string[]) {
-    const entries = await fs.readdir(currentPath, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      const entryPath = path.join(currentPath, entry.name);
-      if (entry.isDirectory()) {
-        if (this.shouldSkipCoverageDirectory(entry.name)) continue;
-        await this.walkCoverageFiles(entryPath, files);
-        continue;
-      }
-      if (entry.isFile() && (SCIP_COVERAGE_FILE_EXTENSIONS as readonly string[]).includes(path.extname(entry.name))) {
-        files.push(entryPath);
-      }
-    }
-  }
-
-  private shouldSkipCoverageDirectory(name: string) {
-    return (SCIP_COVERAGE_SKIP_DIRS as readonly string[]).includes(name);
-  }
-
-  private isCoverageFile(file: string) {
+  private isCoverageFile(file: string, coverageRoots: readonly string[]) {
     if (!(SCIP_COVERAGE_FILE_EXTENSIONS as readonly string[]).includes(path.extname(file))) return false;
     if (isScipCoverageExcludedFile(file, this.repoRoot)) return false;
     const segments = file.split('/');
     if (segments.some((segment) => (SCIP_COVERAGE_SKIP_DIRS as readonly string[]).includes(segment))) return false;
-    return SCIP_COVERAGE_ROOTS.some((coverageRoot) => file === coverageRoot || file.startsWith(`${coverageRoot}/`));
+    return coverageRoots.some((coverageRoot) => file === coverageRoot || file.startsWith(`${coverageRoot}/`));
   }
 
-  private groupMissingFiles(files: string[]) {
+  private groupMissingFiles(files: string[], coverageRoots: readonly string[]) {
     return files.reduce<Record<string, number>>((groups, file) => {
       const root =
-        SCIP_COVERAGE_ROOTS.find((coverageRoot) => file === coverageRoot || file.startsWith(`${coverageRoot}/`)) ?? path.dirname(file);
+        coverageRoots.find((coverageRoot) => file === coverageRoot || file.startsWith(`${coverageRoot}/`)) ?? path.dirname(file);
       groups[root] = (groups[root] ?? 0) + 1;
       return groups;
     }, {});

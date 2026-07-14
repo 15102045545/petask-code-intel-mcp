@@ -64,7 +64,7 @@ export function createCodeIntelMcpServer(services: CodeIntelMcpServices = create
   server.registerTool(
     'ts_projects',
     {
-      description: 'List TypeScript analysis projects, their authority commands, and their indexed file counts.',
+      description: 'Discover and list current-worktree TypeScript analysis projects, authority commands, and file counts.',
       inputSchema: {},
       outputSchema: MCP_OUTPUT_SCHEMAS.ts_projects,
       annotations: CODE_INTEL_MCP_TOOL_ANNOTATIONS.ts_projects,
@@ -168,7 +168,7 @@ export function createCodeIntelMcpServer(services: CodeIntelMcpServices = create
   server.registerTool(
     'scip_workspace_facts',
     {
-      description: 'Return factual metadata about the local workspace SCIP index, project manifest, git diff, and coverage.',
+      description: 'Return current-worktree scope, fingerprint freshness, project manifest, git facts, and SCIP coverage.',
       inputSchema: {},
       outputSchema: MCP_OUTPUT_SCHEMAS.scip_workspace_facts,
       annotations: CODE_INTEL_MCP_TOOL_ANNOTATIONS.scip_workspace_facts,
@@ -359,7 +359,7 @@ export function createCodeIntelMcpServer(services: CodeIntelMcpServices = create
   server.registerTool(
     'scip_coverage',
     {
-      description: 'Report SCIP source file coverage for the configured petask index roots.',
+      description: 'Report SCIP source coverage against the current discovered workspace scope.',
       inputSchema: {
         limit: scipLimitSchema,
       },

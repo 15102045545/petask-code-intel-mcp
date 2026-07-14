@@ -18,12 +18,13 @@ Do not use the running `petask-code-intel` MCP as evidence about this repository
 Use source and config as facts, in this order:
 
 1. `package.json` for scripts, dependencies, package metadata, and package-manager expectations.
-2. `src/projects.ts` for target roots, artifact roots, analysis projects, generated analysis tsconfigs, authority commands, and coverage roots.
-3. `src/mcp-contract.ts` for tool names, input/output schemas, annotations, and result shape.
-4. `src/mcp-server.ts` for registered MCP behavior.
-5. `src/core.ts`, `src/scip.ts`, and `src/scip-reader.ts` for implementation behavior.
-6. `src/mcp.ts`, `src/mcp-http.ts`, and `scripts/runtime.mjs` for transports and local runtime behavior.
-7. Smoke tests for expected public contract assertions.
+2. `src/workspace-scope.ts` for pnpm workspace discovery, TypeScript/JavaScript source inventory, exact exclusions, and current-worktree fingerprinting.
+3. `src/projects.ts` for target/artifact roots, discovered-project conversion, generated analysis tsconfigs, and authority commands.
+4. `src/mcp-contract.ts` for tool names, input/output schemas, annotations, and result shape.
+5. `src/mcp-server.ts` for registered MCP behavior.
+6. `src/core.ts`, `src/scip.ts`, and `src/scip-reader.ts` for implementation behavior.
+7. `src/mcp.ts`, `src/mcp-http.ts`, and `scripts/runtime.mjs` for transports and local runtime behavior.
+8. Smoke tests for expected public contract assertions.
 
 `artifacts/`, `node_modules/`, `dist/`, and any recreated `.xiaokeer/` directory are not source facts. Use them only as local runtime evidence when debugging.
 
@@ -44,6 +45,8 @@ Understand command side effects before running them:
 | Command or surface | Side effect |
 | --- | --- |
 | `pnpm typecheck` / `pnpm build` | Checks or emits this project according to `tsconfig.json`. |
+| `pnpm test:scope` | Uses temporary pnpm workspaces to validate dynamic scope discovery, Harmony exclusion, project movement, and fingerprint changes. |
+| `pnpm test:acceptance` | Selects a representative declaration from every discovered project and verifies TypeScript quick info/definition/references plus SCIP document symbols/lookup. |
 | `pnpm mcp` | Starts a stdio MCP process for the current shell. |
 | `pnpm mcp:proxy` | Starts a lightweight stdio proxy that forwards to the configured HTTP MCP endpoint. |
 | `pnpm mcp:http` | Starts an HTTP MCP server; the scheduled SCIP refresh loop runs only when `PETASK_CODE_INTEL_SCIP_REFRESH_ENABLED` is true. |
@@ -67,6 +70,8 @@ Use the smallest validation that covers the changed surface:
 | --- | --- |
 | Documentation only | Read the rendered Markdown mentally for fact drift and duplication. |
 | TypeScript implementation | `pnpm typecheck` |
+| Workspace discovery or fingerprinting | `pnpm test:scope` and `pnpm typecheck` |
+| Cross-project TypeScript and SCIP query completeness | `pnpm test:acceptance` |
 | MCP tool names, schemas, annotations, or result shape | `pnpm typecheck` and `pnpm mcp:smoke` |
 | HTTP transport, sessions, health, or runtime endpoint behavior | `pnpm typecheck` and `pnpm mcp:http:smoke` against the intended endpoint |
 | Stdio proxy or Codex MCP registration | `pnpm typecheck`, `pnpm mcp:proxy:smoke`, then `pnpm doctor` or the relevant service command |
@@ -80,7 +85,8 @@ Prefer `pnpm scip:verify` over `pnpm scip:generate` unless publishing the main l
 
 When one of these changes, update the coupled files in the same task:
 
-- Analysis project names, generated analysis tsconfig behavior, or coverage roots: update `src/projects.ts`, SCIP manifest expectations, and smoke assertions.
+- Workspace discovery, eligible-file rules, project naming, or scope fingerprinting: update `src/workspace-scope.ts`, its regression test, SCIP metadata expectations, and smoke assertions.
+- Generated analysis tsconfig behavior: update `src/projects.ts`, SCIP manifest expectations, and smoke assertions.
 - MCP tool list: update `CODE_INTEL_MCP_TOOLS`, `CODE_INTEL_MCP_TOOL_ANNOTATIONS`, `MCP_OUTPUT_SCHEMAS`, registration in `src/mcp-server.ts`, CLI parity when applicable, and smoke required fields.
 - MCP output shape: update schemas, formatter/result code, smoke assertions, and README if public behavior changes.
 - SCIP metadata schema: update `src/scip.ts`, `src/scip-reader.ts`, smoke assertions, and README if the public facts model changes.

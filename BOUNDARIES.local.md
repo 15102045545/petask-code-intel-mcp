@@ -2,8 +2,6 @@
 
 本文档记录当前维护者 Mac 上 `petask-code-intel-mcp` 的本地边界。它是事实边界，不是同事机器的通用默认配置。
 
-记录时间：2026-06-07 10:16:38 CST。
-
 ## 本机路径边界
 
 | 项 | 当前值 |
@@ -74,9 +72,9 @@ pnpm scip:generate
 pnpm service:restart
 ```
 
-## 本机健康事实
+## 本机健康判定
 
-当前会话中 `mcp__petask_code_intel` 已暴露并可调用。已确认的工具面包括：
+`mcp__petask_code_intel` 的工具面包括：
 
 - `ts_projects`
 - `ts_quick_info`
@@ -96,22 +94,17 @@ pnpm service:restart
 - `scip_generate`
 - `scip_verify`
 
-已验证的健康面：
+健康必须同时满足：
 
 | 检查 | 结果 |
 | --- | --- |
-| MCP workspace facts | 返回结构化结果 |
-| TypeScript projects | 返回 4 个分析项目 |
-| `ts_quick_info` | 可解析 `apps/server/src/app.ts` 中的 `buildApp` |
-| `ts_definition` | 可跳转到 `apps/server/src/app.builder.ts` |
-| `ts_references` | 可返回跨测试与工具文件引用 |
-| `scip_lookup` | 可定位 `buildApp` SCIP symbol |
-| `scip_coverage` | 当前索引覆盖目标根内全部已检查文件 |
-| `pnpm health` | HTTP singleton 返回健康 |
-| `pnpm typecheck` | MCP 工程类型检查通过 |
-| `pnpm mcp:smoke` | stdio MCP 工具契约检查通过 |
-
-健康事实是时间点事实。目标工程改动、索引刷新、LaunchAgent 重启、Codex 配置更新后，需要重新验证。
+| Workspace discovery | 目标 pnpm workspace、package manifests 和 TypeScript 配置全部解析成功，精确排除 `apps/harmony` |
+| TypeScript projects | 与当前发现的 TypeScript/JavaScript workspace 单元及根 `scripts` 一致 |
+| Scope freshness | metadata fingerprint 与目标当前工作树路径及内容 fingerprint 一致 |
+| SCIP publication | 每个 expected eligible source 均有 SCIP document，生成中发生工作树变化时拒绝发布 |
+| `scip_coverage` | missing 与 extra 均为零时才允许表达完整覆盖 |
+| `pnpm health` | index 存在、scope fresh、index 可读、coverage 完整时才返回健康；否则返回 degraded |
+| Transport consistency | stdio、HTTP singleton 与 stdio proxy 读取同一动态 scope 和发布 artifact |
 
 ## 本机副作用边界
 

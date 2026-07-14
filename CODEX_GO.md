@@ -109,18 +109,17 @@ export PETASK_CODE_INTEL_ARTIFACT_ROOT="/absolute/path/to/petask-code-intel-mcp/
 ```bash
 test -f "$PETASK_CODE_INTEL_TARGET_ROOT/package.json"
 test -f "$PETASK_CODE_INTEL_TARGET_ROOT/pnpm-workspace.yaml"
-test -d "$PETASK_CODE_INTEL_TARGET_ROOT/apps/server"
-test -d "$PETASK_CODE_INTEL_TARGET_ROOT/apps/mobile"
-test -d "$PETASK_CODE_INTEL_TARGET_ROOT/packages/shared-types"
+pnpm --dir "$PETASK_CODE_INTEL_TARGET_ROOT" ls -r --depth -1 --json
 ```
 
 MCP 会在 artifact 根目录下生成本机 analysis tsconfig。不要在源码仓库里创建或提交 `config/petaskApp/*.json`。
 
 ## 5. 独立验证 MCP 工程
 
-先验证 MCP 自身类型：
+先验证动态范围回归与 MCP 自身类型：
 
 ```bash
+pnpm test:scope
 pnpm typecheck
 ```
 
@@ -194,9 +193,9 @@ pnpm mcp:proxy:smoke
 
 可接受的结果：
 
-- `ts_projects` 返回 4 个项目：`server`、`mobile`、`shared-types`、`workspace-scripts`。
-- `scip_workspace_facts` 返回 index、git、coverage、manifest facts。
-- `scip_coverage` 返回覆盖统计。
+- `ts_projects` 与目标仓库当前 pnpm workspace 中有 TypeScript/JavaScript 源码的项目一致，并包含根 `scripts` 分析项目。
+- `scip_workspace_facts` 返回 index、git、动态 manifest、scope fingerprint 和 coverage facts，`apps/harmony` 不在 manifest 或 coverage roots 中。
+- `scip_coverage` 仅在索引 fingerprint 与当前工作树一致时返回覆盖统计；完整状态要求 missing 与 extra 均为零。
 
 如果 Codex 看不到工具，但 `pnpm mcp:proxy:smoke` 通过，优先重启 Codex 会话；不要改源码。
 
@@ -243,7 +242,7 @@ Codex MCP 配置使用 `[mcp_servers.<name>]`，不是 Claude 风格的 `mcpServ
 处理顺序：
 
 1. 确认 `PETASK_CODE_INTEL_TARGET_ROOT` 是真实 `petaskApp` 根目录。
-2. 确认目标工程有 `apps/server/src/app.ts`。
+2. 运行目标仓库声明的 pnpm workspace 枚举，并修复任何 package/config 解析错误。
 3. 删除 artifact 后重试：
 
 ```bash

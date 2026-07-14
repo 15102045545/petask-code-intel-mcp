@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -7,8 +8,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import ts from 'typescript';
 
 import { CODE_INTEL_MCP_TOOL_ANNOTATIONS, CODE_INTEL_MCP_TOOLS } from './mcp-server.js';
-import { PROJECT_CONFIGS, resolveAnalysisTsconfigPath } from './projects.js';
+import { TARGET_REPO_ROOT, discoverProjectConfigs, resolveAnalysisTsconfigPath } from './projects.js';
 
+const PROJECT_CONFIGS = discoverProjectConfigs(TARGET_REPO_ROOT).projects;
 const DEFAULT_TIMEOUT_MS = 45_000;
 const DEFAULT_URL = `http://${process.env.PETASK_CODE_INTEL_MCP_HOST ?? '127.0.0.1'}:${process.env.PETASK_CODE_INTEL_MCP_PORT ?? '37371'}/mcp`;
 
@@ -215,6 +217,10 @@ function assertWorkspaceFacts(value: unknown, label: string) {
   if (typeof index.path !== 'string') throw new Error(`${label}.index.path missing`);
   const currentProjectManifest = assertNonEmptyArray(facts.currentProjectManifest, `${label}.currentProjectManifest`);
   assertExactProjectSet(currentProjectManifest, `${label}.currentProjectManifest`);
+  if (facts.scopeFresh !== true) throw new Error(`${label}.scopeFresh must be true`);
+  if (typeof facts.currentScopeFingerprint !== 'string' || facts.currentScopeFingerprint !== facts.indexedScopeFingerprint) {
+    throw new Error(`${label} scope fingerprints must match`);
+  }
   const coverageRoots = assertArray(facts.coverageRoots, `${label}.coverageRoots`);
   const expectedCoverageRoots = PROJECT_CONFIGS.map((project) => project.coverageRoot).sort();
   const actualCoverageRoots = coverageRoots.map(String).sort();
@@ -265,10 +271,15 @@ function assertToolContracts(tools: Array<{ name: string; outputSchema?: unknown
 }
 
 function toolPosition() {
+  const file = 'apps/server/src/app.ts';
+  const source = fs.readFileSync(path.join(TARGET_REPO_ROOT, file), 'utf8');
+  const offset = source.indexOf('buildApp');
+  if (offset < 0) throw new Error(`${file} does not contain buildApp`);
+  const before = source.slice(0, offset);
   return {
-    file: 'apps/server/src/app.ts',
-    line: 17,
-    column: 23,
+    file,
+    line: before.split('\n').length,
+    column: offset - before.lastIndexOf('\n'),
     project: 'server',
   };
 }

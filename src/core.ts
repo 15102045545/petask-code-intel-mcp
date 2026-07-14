@@ -5,9 +5,9 @@ import { promisify } from 'node:util';
 import ts from 'typescript';
 
 import {
-  PROJECT_CONFIGS,
   TARGET_REPO_ROOT,
   WORKSPACE_AUTHORITY_COMMAND,
+  discoverProjectConfigs,
   displayAnalysisTsconfigPath,
   resolveAnalysisTsconfigPath,
   type ProjectConfig,
@@ -71,6 +71,7 @@ interface LoadedProject {
 export class CodeIntel {
   private readonly repoRoot: string;
   private readonly projects = new Map<ProjectName, LoadedProject>();
+  private scopeFingerprint: string | null = null;
 
   constructor(options: CodeIntelOptions = {}) {
     this.repoRoot = path.resolve(options.repoRoot ?? TARGET_REPO_ROOT);
@@ -85,7 +86,7 @@ export class CodeIntel {
   }
 
   listProjects() {
-    return PROJECT_CONFIGS.map((config) => {
+    return this.projectConfigs().map((config) => {
       const project = this.loadProject(config.name);
       return {
         name: project.config.name,
@@ -220,10 +221,11 @@ export class CodeIntel {
   }
 
   private loadProject(name: ProjectName): LoadedProject {
+    const configs = this.projectConfigs();
     const cached = this.projects.get(name);
     if (cached) return cached;
 
-    const config = PROJECT_CONFIGS.find((project) => project.name === name);
+    const config = configs.find((project) => project.name === name);
     if (!config) {
       throw new Error(`Unknown project "${name}"`);
     }
@@ -267,11 +269,20 @@ export class CodeIntel {
 
   private findProjectsForFile(fileName: string) {
     const canonicalFileName = this.canonical(fileName);
-    const projects = PROJECT_CONFIGS.map((project) => this.loadProject(project.name)).filter((project) => project.rootFiles.has(canonicalFileName));
+    const projects = this.projectConfigs().map((project) => this.loadProject(project.name)).filter((project) => project.rootFiles.has(canonicalFileName));
     if (projects.length > 0) return projects;
 
     this.clearProjectCache();
-    return PROJECT_CONFIGS.map((project) => this.loadProject(project.name)).filter((project) => project.rootFiles.has(canonicalFileName));
+    return this.projectConfigs().map((project) => this.loadProject(project.name)).filter((project) => project.rootFiles.has(canonicalFileName));
+  }
+
+  private projectConfigs() {
+    const discovered = discoverProjectConfigs(this.repoRoot);
+    if (this.scopeFingerprint !== discovered.scope.fingerprint) {
+      this.projects.clear();
+      this.scopeFingerprint = discovered.scope.fingerprint;
+    }
+    return discovered.projects;
   }
 
   private ensureProjectOwnsFile(project: LoadedProject, fileName: string) {

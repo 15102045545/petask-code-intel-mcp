@@ -2,12 +2,7 @@
 
 `petask-code-intel-mcp` is a local Model Context Protocol server that gives Codex deeper code intelligence for the `petaskApp` TypeScript workspace. It combines live TypeScript Language Service navigation with a cached SCIP index so agents can ask for definitions, references, symbol facts, document coverage, index freshness, and authoritative typecheck commands without scanning the whole monorepo by hand.
 
-This repository is infrastructure for `petaskApp`. It is not application code, and it is not a generic MCP template. The default workspace shape is the `petaskApp` pnpm monorepo:
-
-- `apps/server`
-- `apps/mobile`
-- `packages/shared-types`
-- `scripts`
+This repository is infrastructure for `petaskApp`. It is not application code, and it is not a generic MCP template. The analysis scope is discovered from the target repository's active pnpm workspace, package manifests, TypeScript configuration, and current source tree. `apps/harmony` is the exact excluded subtree because ArkTS/ETS is outside this server's TypeScript/JavaScript boundary.
 
 ## Quick Start
 
@@ -74,7 +69,8 @@ The HTTP runtime shares one `CodeIntelMcpServices` instance across MCP sessions.
 
 | Path | Role |
 | --- | --- |
-| `src/projects.ts` | Defines target roots, artifact roots, analysis projects, generated analysis tsconfigs, authority commands, and coverage roots. |
+| `src/workspace-scope.ts` | Discovers pnpm workspace packages, validates TypeScript configuration, inventories eligible current-worktree source files, and computes the scope fingerprint. |
+| `src/projects.ts` | Converts the discovered scope into analysis projects and deterministic artifact-local analysis tsconfigs. |
 | `src/core.ts` | Implements live TypeScript Language Service queries and authoritative diagnostics command execution. |
 | `src/scip.ts` | Generates, verifies, publishes, and describes the local SCIP index cache. |
 | `src/scip-reader.ts` | Reads the cached SCIP protobuf index and serves document, symbol, reference, lookup, and coverage queries. |
@@ -105,16 +101,11 @@ The target workspace defaults to a sibling `../petaskApp` directory. Set one of 
 | `PETASK_CODE_INTEL_SCIP_REFRESH_ENABLED` | Enables automatic SCIP refresh in the HTTP runtime when set to `1` or `true`. |
 | `PETASK_CODE_INTEL_PNPM_BIN` | pnpm executable used by the generated proxy script and LaunchAgent. |
 
-Analysis tsconfigs are generated under the artifact root from the active target workspace path. They are local runtime files, not source files.
+Analysis tsconfigs are generated under the artifact root from the discovered target workspace. They are local runtime files, not source files. Each workspace package that owns eligible TypeScript/JavaScript files must have an unambiguous `tsconfig.json` or `jsconfig.json` and a `typecheck` or `build` authority script. Root `scripts` files form the deterministic `workspace-scripts` analysis project.
 
-Configured analysis projects:
+Workspace package discovery delegates `pnpm-workspace.yaml` glob and exclusion semantics to the target repository's declared pnpm through `pnpm ls -r --depth -1 --json`. Discovery fails closed for invalid JSON, duplicate paths or names, escaping paths, missing package names, ambiguous or invalid TypeScript configuration, and source-owning packages without an authority command. It never falls back to a cached project list.
 
-| Project | Generated or direct tsconfig | Coverage root | Authority command |
-| --- | --- | --- | --- |
-| `server` | `artifacts/petaskApp/analysis-tsconfigs/server.tsconfig.json` | `apps/server` | `pnpm --filter server typecheck` |
-| `mobile` | `artifacts/petaskApp/analysis-tsconfigs/mobile.tsconfig.json` | `apps/mobile` | `pnpm --filter mobile typecheck` |
-| `shared-types` | `packages/shared-types/tsconfig.json` in the target repo | `packages/shared-types` | `pnpm --filter @chongwen/shared-types build` |
-| `workspace-scripts` | `artifacts/petaskApp/analysis-tsconfigs/workspace-scripts.tsconfig.json` | `scripts` | `pnpm typecheck` |
+The same immutable discovery result drives TypeScript project listing, generated analysis configs, SCIP arguments, metadata, coverage roots, scheduled refresh, manual refresh, and queries. Eligible source paths and contents, workspace/package/config facts, and the lockfile form a current-worktree fingerprint. A cached index with a different fingerprint is unusable: coverage is unavailable and HTTP health is degraded until a complete refresh succeeds.
 
 ## MCP Tool Surface
 
@@ -134,6 +125,7 @@ Install and check this project:
 
 ```bash
 pnpm install
+pnpm test:scope
 pnpm typecheck
 pnpm build
 ```
@@ -173,6 +165,7 @@ Run smoke checks:
 pnpm mcp:smoke
 pnpm mcp:http:smoke
 pnpm mcp:proxy:smoke
+pnpm test:acceptance
 ```
 
 Manage the local macOS runtime:
@@ -213,7 +206,7 @@ For Codex verification, restart Codex and run `/mcp`. For protocol-level verific
 
 ## Generated Artifacts
 
-`artifacts/petaskApp/` is a local cache and runtime output area. It can contain:
+`artifacts/petaskApp/` is a rebuildable local runtime output area. It can contain:
 
 - generated analysis tsconfigs;
 - published SCIP index and metadata;
@@ -221,11 +214,12 @@ For Codex verification, restart Codex and run `/mcp`. For protocol-level verific
 - refresh and publish lock files;
 - HTTP launchd stdout/stderr logs.
 
-These files describe local runtime state. They are ignored by Git and can be deleted when a clean rebuild is preferable.
+These files describe local runtime state. They are ignored by Git and can be deleted completely; `pnpm scip:generate` reconstructs scope and index state solely from the current target worktree. Metadata records the discovered manifest, eligible files, and scope fingerprint. Generation validates every expected source document before atomically publishing the index and metadata.
 
 ## Development Rules
 
-- Keep analysis project names, coverage roots, authority commands, and generated tsconfig behavior in `src/projects.ts`.
+- Keep workspace discovery, exact Harmony exclusion, source inventory, and fingerprint behavior in `src/workspace-scope.ts`.
+- Keep discovered-project conversion and generated analysis tsconfig behavior in `src/projects.ts`.
 - Keep MCP names, schemas, annotations, and output shape in `src/mcp-contract.ts` and `src/mcp-server.ts`.
 - Keep SCIP generation and metadata behavior in `src/scip.ts`.
 - Keep SCIP read/query behavior in `src/scip-reader.ts`.
@@ -238,6 +232,8 @@ Minimum validation by change type:
 | --- | --- |
 | Documentation only | Read for factual drift and stale local paths. |
 | TypeScript implementation | `pnpm typecheck` |
+| Workspace discovery or freshness fingerprint | `pnpm test:scope` and `pnpm typecheck` |
+| Cross-project TypeScript and SCIP query completeness | `pnpm test:acceptance` |
 | MCP tool names, schemas, annotations, or result shape | `pnpm typecheck` and `pnpm mcp:smoke` |
 | HTTP transport, sessions, health, or runtime endpoint behavior | `pnpm typecheck` and `pnpm mcp:http:smoke` |
 | Stdio proxy or Codex registration | `pnpm typecheck`, `pnpm mcp:proxy:smoke`, then `pnpm doctor` |
@@ -246,6 +242,10 @@ Minimum validation by change type:
 
 ## References
 
+- [pnpm Workspace](https://pnpm.io/pnpm-workspace_yaml)
+- [pnpm list](https://pnpm.io/cli/list)
+- [TypeScript TSConfig include](https://www.typescriptlang.org/tsconfig/include.html)
+- [scip-typescript pnpm workspace indexing](https://github.com/sourcegraph/scip-typescript#user-content-index-a-typescript-project-using-pnpm-workspaces)
 - [OpenAI Codex MCP](https://developers.openai.com/codex/mcp)
 - [OpenAI Codex Config Reference](https://developers.openai.com/codex/config-reference)
 - [Model Context Protocol Inspector](https://modelcontextprotocol.io/docs/tools/inspector)

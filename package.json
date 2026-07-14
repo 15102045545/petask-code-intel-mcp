@@ -20,6 +20,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:scope": "tsx --test src/workspace-scope.test.ts",
+    "test:acceptance": "tsx src/acceptance.ts",
     "cli": "tsx src/cli.ts",
     "mcp": "tsx src/mcp.ts",
     "mcp:proxy": "tsx src/mcp-proxy.ts",

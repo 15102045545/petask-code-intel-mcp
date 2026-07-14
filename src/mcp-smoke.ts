@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { PROJECT_CONFIGS, TARGET_REPO_ROOT, TOOL_ROOT, displayAnalysisTsconfigPath } from './projects.js';
+import { TARGET_REPO_ROOT, TOOL_ROOT, discoverProjectConfigs, displayAnalysisTsconfigPath } from './projects.js';
 import { CODE_INTEL_MCP_TOOL_ANNOTATIONS, CODE_INTEL_MCP_TOOLS } from './mcp-server.js';
 
+const PROJECT_CONFIGS = discoverProjectConfigs(TARGET_REPO_ROOT).projects;
 const DEFAULT_TIMEOUT_MS = 45_000;
 
 interface TextToolContent {
@@ -173,6 +176,10 @@ function assertWorkspaceFacts(value: unknown, label: string) {
   if (typeof index.path !== 'string') throw new Error(`${label}.index.path missing`);
   const currentProjectManifest = assertNonEmptyArray(facts.currentProjectManifest, `${label}.currentProjectManifest`);
   assertExactProjectSet(currentProjectManifest, `${label}.currentProjectManifest`);
+  if (facts.scopeFresh !== true) throw new Error(`${label}.scopeFresh must be true`);
+  if (typeof facts.currentScopeFingerprint !== 'string' || facts.currentScopeFingerprint !== facts.indexedScopeFingerprint) {
+    throw new Error(`${label} scope fingerprints must match`);
+  }
   const coverageRoots = assertArray(facts.coverageRoots, `${label}.coverageRoots`);
   const expectedCoverageRoots = PROJECT_CONFIGS.map((project) => project.coverageRoot).sort();
   const actualCoverageRoots = coverageRoots.map(String).sort();
@@ -222,11 +229,16 @@ function assertToolContracts(tools: Array<{ name: string; outputSchema?: unknown
   }
 }
 
-function toolPosition() {
+function toolPosition(repoRoot: string) {
+  const file = 'apps/server/src/app.ts';
+  const source = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+  const offset = source.indexOf('buildApp');
+  if (offset < 0) throw new Error(`${file} does not contain buildApp`);
+  const before = source.slice(0, offset);
   return {
-    file: 'apps/server/src/app.ts',
-    line: 17,
-    column: 23,
+    file,
+    line: before.split('\n').length,
+    column: offset - before.lastIndexOf('\n'),
     project: 'server',
   };
 }
@@ -272,7 +284,7 @@ export async function runSmoke(options: SmokeOptions) {
     if (projects.some((project) => asRecord(project, 'ts_projects.project').name === 'code-intel')) {
       throw new Error('ts_projects must not include code-intel after extraction');
     }
-    const quickInfo = asRecord(await callStructuredTool(client, options.timeoutMs, 'ts_quick_info', toolPosition()), 'ts_quick_info');
+    const quickInfo = asRecord(await callStructuredTool(client, options.timeoutMs, 'ts_quick_info', toolPosition(options.repoRoot)), 'ts_quick_info');
     const quickInfoResults = assertNonEmptyArray(quickInfo.results, 'ts_quick_info.results');
     const symbolSearch = asRecord(
       await callStructuredTool(client, options.timeoutMs, 'scip_symbol_search', { query: 'buildApp', limit: 5 }),

@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -9,13 +8,15 @@ import ts from 'typescript';
 
 import {
   ARTIFACT_ROOT,
-  PROJECT_CONFIGS,
   TARGET_REPO_ROOT,
   TOOL_ROOT,
+  discoverProjectConfigs,
   displayAnalysisTsconfigPath,
   resolveAnalysisTsconfigPath,
+  type ProjectConfig,
   type ProjectName,
 } from './projects.js';
+import { SOURCE_EXTENSIONS, SOURCE_SKIP_DIRECTORIES, isExcludedSourceFile, type WorkspaceScope } from './workspace-scope.js';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -28,17 +29,8 @@ const { scip } = require('@sourcegraph/scip-typescript/dist/src/scip.js') as {
 };
 
 export const SCIP_TYPESCRIPT_VERSION = '0.4.0';
-export const SCIP_PROJECTS = PROJECT_CONFIGS.map((project) => displayAnalysisTsconfigPath(project));
-export const SCIP_COVERAGE_ROOTS = PROJECT_CONFIGS.map((project) => project.coverageRoot);
-export const SCIP_COVERAGE_SKIP_DIRS = ['node_modules', 'dist', 'build', '.next', '.expo', '.cache', 'coverage'] as const;
-export const SCIP_COVERAGE_EXCLUDED_FILES = ['apps/mobile/expo-env.d.ts'] as const;
-export const SCIP_COVERAGE_FILE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const;
-const SCIP_COVERAGE_TS_SHADOW_EXTENSIONS_BY_JS_EXTENSION: Record<string, readonly string[]> = {
-  '.js': ['.ts', '.tsx', '.mts', '.cts'],
-  '.jsx': ['.tsx', '.ts'],
-  '.mjs': ['.mts', '.ts', '.tsx'],
-  '.cjs': ['.cts', '.ts', '.tsx'],
-};
+export const SCIP_COVERAGE_SKIP_DIRS = SOURCE_SKIP_DIRECTORIES;
+export const SCIP_COVERAGE_FILE_EXTENSIONS = SOURCE_EXTENSIONS;
 export const DEFAULT_SCIP_INDEX_PATH = path.join(ARTIFACT_ROOT, 'index.scip');
 export const DEFAULT_SCIP_METADATA_PATH = path.join(ARTIFACT_ROOT, 'index.scip.json');
 export const DEFAULT_SCIP_GENERATIONS_DIR = path.join(ARTIFACT_ROOT, 'generations');
@@ -51,20 +43,7 @@ const LOCK_RETRY_MS = 250;
 const refreshFlights = new Map<string, Promise<ScipGenerateResult>>();
 
 export function isScipCoverageExcludedFile(repoRelativePath: string, repoRoot = TARGET_REPO_ROOT) {
-  const normalized = repoRelativePath.split(path.sep).join('/');
-  return (
-    (SCIP_COVERAGE_EXCLUDED_FILES as readonly string[]).includes(normalized) ||
-    isTypeScriptShadowedRuntimeJsFile(normalized, repoRoot)
-  );
-}
-
-function isTypeScriptShadowedRuntimeJsFile(repoRelativePath: string, repoRoot: string) {
-  const extension = path.extname(repoRelativePath);
-  const shadowExtensions = SCIP_COVERAGE_TS_SHADOW_EXTENSIONS_BY_JS_EXTENSION[extension];
-  if (!shadowExtensions) return false;
-
-  const withoutExtension = repoRelativePath.slice(0, -extension.length);
-  return shadowExtensions.some((shadowExtension) => existsSync(path.resolve(repoRoot, `${withoutExtension}${shadowExtension}`)));
+  return isExcludedSourceFile(repoRoot, repoRelativePath);
 }
 
 export interface ScipManagerOptions {
@@ -110,7 +89,7 @@ export interface ScipGeneratorFacts {
 }
 
 export interface ScipMetadata {
-  schema: 'petask.scip-index.fact-ledger';
+  schema: 'petask.scip-index.fact-ledger.v2';
   generatedAt: string;
   generationId: string | null;
   trigger: ScipRefreshTrigger | null;
@@ -122,6 +101,8 @@ export interface ScipMetadata {
   generator: ScipGeneratorFacts;
   projectManifest: readonly ScipProjectManifestEntry[];
   coverageRoots: readonly string[];
+  scopeFingerprint: string;
+  eligibleFiles: readonly string[];
 }
 
 export interface ScipIndexFacts {
@@ -171,6 +152,9 @@ export interface ScipWorkspaceIndexFacts {
   currentProjectManifest: readonly ScipProjectManifestEntry[];
   projectManifestDiff: ScipProjectManifestDiff;
   coverageRoots: readonly string[];
+  currentScopeFingerprint: string;
+  indexedScopeFingerprint: string | null;
+  scopeFresh: boolean;
   workspaceFreshness: ScipWorkspaceFreshness | null;
   metadata: ScipMetadata | null;
 }
@@ -192,7 +176,8 @@ export interface ScipGenerateResult {
 }
 
 export function currentScipProjectManifest(repoRoot = TARGET_REPO_ROOT): readonly ScipProjectManifestEntry[] {
-  return PROJECT_CONFIGS.map((project) => ({
+  const { projects } = discoverProjectConfigs(repoRoot);
+  return projects.map((project) => ({
     name: project.name,
     analysisTsconfigPath: displayAnalysisTsconfigPath(project, repoRoot),
     coverageRoot: project.coverageRoot,
@@ -256,9 +241,15 @@ export class ScipIndexManager {
     const indexStat = await this.statOptional(indexPath);
     const metadata = await this.readMetadata(metadataPath);
     const currentGitHead = await this.gitHead();
-    const workspaceFreshness = indexStat ? await this.workspaceFreshness(indexStat.mtimeMs) : null;
+    const discovered = discoverProjectConfigs(this.repoRoot);
+    const workspaceFreshness = indexStat ? await this.workspaceFreshness(indexStat.mtimeMs, discovered.scope) : null;
     const indexedProjectManifest = metadata?.projectManifest ?? null;
-    const currentProjectManifest = currentScipProjectManifest(this.repoRoot);
+    const currentProjectManifest = discovered.projects.map((project) => ({
+      name: project.name,
+      analysisTsconfigPath: displayAnalysisTsconfigPath(project, this.repoRoot),
+      coverageRoot: project.coverageRoot,
+      packageFilter: project.packageFilter,
+    }));
 
     return {
       currentTime: new Date().toISOString(),
@@ -276,13 +267,17 @@ export class ScipIndexManager {
       indexedProjectManifest,
       currentProjectManifest,
       projectManifestDiff: this.projectManifestDiff(indexedProjectManifest ?? [], currentProjectManifest),
-      coverageRoots: SCIP_COVERAGE_ROOTS,
+      coverageRoots: discovered.scope.coverageRoots,
+      currentScopeFingerprint: discovered.scope.fingerprint,
+      indexedScopeFingerprint: metadata?.scopeFingerprint ?? null,
+      scopeFresh: metadata?.scopeFingerprint === discovered.scope.fingerprint,
       workspaceFreshness,
       metadata,
     };
   }
 
   private async runRefresh(options: ScipRefreshOptions, outputPath: string, metadataPath: string): Promise<ScipGenerateResult> {
+    const discovered = discoverProjectConfigs(this.repoRoot);
     const generationId = randomUUID();
     const generationDir = this.resolveRepoPath(path.join(DEFAULT_SCIP_GENERATIONS_DIR, generationId));
     const generatedIndexPath = path.join(generationDir, 'index.scip');
@@ -290,9 +285,13 @@ export class ScipIndexManager {
     await fs.mkdir(generationDir, { recursive: true });
 
     try {
-      const command = this.scipCommand(generatedIndexPath);
+      const command = this.scipCommand(generatedIndexPath, discovered.projects);
       const output = await this.run(command);
-      const validation = await this.validateIndex(generatedIndexPath);
+      const validation = await this.validateIndex(generatedIndexPath, discovered.scope);
+      const currentScope = discoverProjectConfigs(this.repoRoot).scope;
+      if (currentScope.fingerprint !== discovered.scope.fingerprint) {
+        throw new Error('Target workspace changed during SCIP generation; refusing to publish a stale index.');
+      }
       const metadata = await this.buildMetadata({
         indexPath: options.publish ? outputPath : generatedIndexPath,
         command,
@@ -301,6 +300,8 @@ export class ScipIndexManager {
         publishedAt: options.publish ? new Date().toISOString() : null,
         indexBytes: validation.indexBytes,
         indexSha256: validation.indexSha256,
+        scope: discovered.scope,
+        projects: discovered.projects,
       });
 
       if (options.publish) {
@@ -344,9 +345,11 @@ export class ScipIndexManager {
     publishedAt: string | null;
     indexBytes: number;
     indexSha256: string;
+    scope: WorkspaceScope;
+    projects: readonly ProjectConfig[];
   }): Promise<ScipMetadata> {
     return {
-      schema: 'petask.scip-index.fact-ledger',
+      schema: 'petask.scip-index.fact-ledger.v2',
       generatedAt: new Date().toISOString(),
       generationId: input.generationId,
       trigger: input.trigger,
@@ -360,12 +363,19 @@ export class ScipIndexManager {
         typescriptVersion: ts.version,
         command: input.command,
       },
-      projectManifest: currentScipProjectManifest(this.repoRoot),
-      coverageRoots: SCIP_COVERAGE_ROOTS,
+      projectManifest: input.projects.map((project) => ({
+        name: project.name,
+        analysisTsconfigPath: displayAnalysisTsconfigPath(project, this.repoRoot),
+        coverageRoot: project.coverageRoot,
+        packageFilter: project.packageFilter,
+      })),
+      coverageRoots: input.scope.coverageRoots,
+      scopeFingerprint: input.scope.fingerprint,
+      eligibleFiles: input.scope.eligibleFiles,
     };
   }
 
-  private async validateIndex(indexPath: string) {
+  private async validateIndex(indexPath: string, scope: WorkspaceScope) {
     const indexBytes = await fs.readFile(indexPath);
     if (indexBytes.length <= 0) {
       throw new Error(`SCIP index was generated but is empty: ${this.toRepoRelative(indexPath)}`);
@@ -374,6 +384,17 @@ export class ScipIndexManager {
     const index = scip.Index.deserializeBinary(indexBytes);
     if (!Array.isArray(index.documents) || index.documents.length === 0) {
       throw new Error(`SCIP index contains no documents: ${this.toRepoRelative(indexPath)}`);
+    }
+
+    const documents = new Set(
+      index.documents
+        .map((document) => String((document as { relative_path?: unknown }).relative_path ?? ''))
+        .map((file) => this.toRepoRelative(path.isAbsolute(file) ? file : path.join(this.repoRoot, file)))
+        .filter(Boolean),
+    );
+    const missing = scope.eligibleFiles.filter((file) => !documents.has(file));
+    if (missing.length > 0) {
+      throw new Error(`SCIP index is incomplete for the discovered workspace: ${missing.length} files missing. Sample: ${missing.slice(0, 20).join(', ')}`);
     }
 
     return {
@@ -411,8 +432,8 @@ export class ScipIndexManager {
     });
   }
 
-  private scipCommand(outputPath: string) {
-    const projectPaths = PROJECT_CONFIGS.map((project) => resolveAnalysisTsconfigPath(project, this.repoRoot));
+  private scipCommand(outputPath: string, projects: readonly ProjectConfig[]) {
+    const projectPaths = projects.map((project) => resolveAnalysisTsconfigPath(project, this.repoRoot));
     return [
       '--dir',
       TOOL_ROOT,
@@ -526,10 +547,14 @@ export class ScipIndexManager {
       value &&
         typeof value === 'object' &&
         'schema' in value &&
-        value.schema === 'petask.scip-index.fact-ledger' &&
+        value.schema === 'petask.scip-index.fact-ledger.v2' &&
         'generator' in value &&
         'projectManifest' in value &&
-        Array.isArray(value.projectManifest),
+        Array.isArray(value.projectManifest) &&
+        'scopeFingerprint' in value &&
+        typeof value.scopeFingerprint === 'string' &&
+        'eligibleFiles' in value &&
+        Array.isArray(value.eligibleFiles),
     );
   }
 
@@ -726,6 +751,7 @@ export class ScipIndexManager {
     const [stat, metadata] = await Promise.all([this.statOptional(outputPath), this.readMetadata(metadataPath)]);
     if (!stat || !metadata || !metadata.generationId || !metadata.indexSha256) return null;
     if (metadata.indexBytes !== stat.size) return null;
+    if (metadata.scopeFingerprint !== discoverProjectConfigs(this.repoRoot).scope.fingerprint) return null;
 
     return {
       ok: true,
@@ -761,8 +787,8 @@ export class ScipIndexManager {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  private async workspaceFreshness(indexMtimeMs: number): Promise<ScipWorkspaceFreshness> {
-    const files = await this.listCoverageFiles();
+  private async workspaceFreshness(indexMtimeMs: number, scope: WorkspaceScope): Promise<ScipWorkspaceFreshness> {
+    const files = scope.eligibleFiles.map((file) => ({ absolutePath: path.join(this.repoRoot, file) }));
     let newest: { file: string; mtime: string; mtimeMs: number } | null = null;
     const newer: Array<{ file: string; mtime: string; mtimeMs: number }> = [];
 
@@ -786,33 +812,6 @@ export class ScipIndexManager {
       tsFilesNewerThanIndexSample: newer.slice(0, 20).map(({ file, mtime }) => ({ file, mtime })),
       newestFile: newest ? { file: newest.file, mtime: newest.mtime } : null,
     };
-  }
-
-  private async listCoverageFiles() {
-    const files: Array<{ absolutePath: string }> = [];
-    for (const root of SCIP_COVERAGE_ROOTS) {
-      await this.walkCoverageFiles(this.resolveRepoPath(root), files);
-    }
-    return files;
-  }
-
-  private async walkCoverageFiles(currentPath: string, files: Array<{ absolutePath: string }>) {
-    const entries = await fs.readdir(currentPath, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      const entryPath = path.join(currentPath, entry.name);
-      if (entry.isDirectory()) {
-        if ((SCIP_COVERAGE_SKIP_DIRS as readonly string[]).includes(entry.name)) continue;
-        await this.walkCoverageFiles(entryPath, files);
-        continue;
-      }
-      if (
-        entry.isFile() &&
-        (SCIP_COVERAGE_FILE_EXTENSIONS as readonly string[]).includes(path.extname(entry.name)) &&
-        !isScipCoverageExcludedFile(this.toRepoRelative(entryPath), this.repoRoot)
-      ) {
-        files.push({ absolutePath: entryPath });
-      }
-    }
   }
 
   private resolveRepoPath(inputPath: string) {
